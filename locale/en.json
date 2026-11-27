@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "title": "Quota monitor",
+    "description": "Shows the account allowance of the configured model providers beside the model selector, and lets the model query the same numbers.",
+    "detail": "docs/DETAIL.md"
+  },
+  "quota": {
+    "pill": "Account allowance",
+    "panelTitle": "Account allowance",
+    "refresh": "Refresh",
+    "unavailable": "Unavailable",
+    "providers": {
+      "minimax-coding-plan": "MiniMax",
+      "minimax-coding-plan-global": "MiniMax",
+      "deepseek-balance": "DeepSeek",
+      "mimo-balance": "MiMo",
+      "openrouter-balance": "OpenRouter",
+      "moonshot-balance": "Moonshot"
+    }
+  }
+}

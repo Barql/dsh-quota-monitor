@@ -1,0 +1,12 @@
+- insert:
+    - id: dsh-quota-monitor
+      name: '@local/dsh-quota-monitor'
+      config:
+        # 要查询额度的适配器 id，按显示顺序排列。
+        # 可用值见 README.md。
+        providers:
+          - minimax-coding-plan
+          - xiaomi-balance
+          - deepseek-account
+        # 浏览器端自动刷新间隔（秒）
+        refreshSeconds: 60

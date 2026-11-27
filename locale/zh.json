@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "title": "额度监控",
+    "description": "在模型选择器旁显示已配置模型提供商的账户额度，并允许模型查询同一组数据。",
+    "detail": "docs/DETAIL.zh.md"
+  },
+  "quota": {
+    "pill": "账户额度",
+    "panelTitle": "账户额度",
+    "refresh": "刷新",
+    "unavailable": "无法查询",
+    "providers": {
+      "minimax-coding-plan": "MiniMax",
+      "minimax-coding-plan-global": "MiniMax",
+      "deepseek-balance": "DeepSeek",
+      "mimo-balance": "MiMo",
+      "openrouter-balance": "OpenRouter",
+      "moonshot-balance": "Moonshot"
+    }
+  }
+}

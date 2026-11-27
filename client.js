@@ -1,0 +1,655 @@
+/**
+ * dsh-quota-monitor — Client half.
+ *
+ * Renders the account allowance of the configured providers as a compact pill
+ * in the composer dock, next to the model selector. Clicking the pill opens a
+ * small panel with the full numbers.
+ *
+ * The Client never holds a credential: it reads the aggregate snapshot the
+ * Host publishes and renders what a dashboard shows. Visible copy goes through
+ * the locale service with an inline dictionary as the fallback, so the panel
+ * still reads correctly in a composition without it.
+ */
+
+window.__ModuleLoader__.load({
+  id: '@local/dsh-quota-monitor',
+  factory(require) {
+    const React = require('react');
+    const { useCallback, useEffect, useRef, useState } = React;
+    const h = React.createElement;
+
+    const ROUTE_PREFIX = '/dsh-quota-monitor';
+    const NS = 'dsh.quotaMonitor';
+
+    const zh = {
+      'pill.label': '账户额度',
+      'panel.title': '账户额度',
+      'refresh': '刷新',
+      'noProviders': '尚未配置 provider',
+      'queryFailed': '查询失败：{reason}',
+      'unavailable': '无法查询',
+      'windowReset': '{period} · {minutes} 分钟后重置',
+      'currentModel': '当前模型 {model}',
+    };
+
+    const en = {
+      'pill.label': 'Account allowance',
+      'panel.title': 'Account allowance',
+      'refresh': 'Refresh',
+      'noProviders': 'No provider configured',
+      'queryFailed': 'Query failed: {reason}',
+      'unavailable': 'Unavailable',
+      'windowReset': '{period} · resets in {minutes} min',
+      'currentModel': 'Current model {model}',
+    };
+
+    /** Bound dictionary, set by `apply` when the locale service is mounted. */
+    let boundT = null;
+
+    /**
+     * Translate one key, falling back to the inline dictionaries by browser
+     * language so the panel degrades to readable copy without the service.
+     *
+     * @param {string} key
+     * @param {Record<string, unknown>} [params]
+     * @returns {string}
+     */
+    function t(key, params) {
+      if (boundT) {
+        try {
+          return boundT(key, params);
+        } catch {
+          /* fall through to the inline dictionary */
+        }
+      }
+      const lang =
+        typeof navigator !== 'undefined' && navigator.language
+          ? navigator.language.toLowerCase()
+          : 'zh';
+      const dict = lang.startsWith('zh') ? zh : en;
+      let text = dict[key] ?? zh[key] ?? key;
+      if (params) {
+        for (const [name, value] of Object.entries(params)) {
+          text = text.split(`{${name}}`).join(String(value));
+        }
+      }
+      return text;
+    }
+
+    /**
+     * Fetch the current snapshot from the Host.
+     *
+     * @param {boolean} force
+     * @returns {Promise<any>}
+     */
+    async function fetchSnapshot(force) {
+      const url = `${ROUTE_PREFIX}/quota${force ? '?refresh=1' : ''}`;
+      const response = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body = await response.json();
+      if (!body?.ok) throw new Error(body?.error ?? 'error');
+      return body.data;
+    }
+
+    /**
+     * The big value for one provider: a percent or a money amount.
+     *
+     * @param {any} entry
+     * @returns {string}
+     */
+    function formatValue(entry) {
+      if (!entry) return '—';
+      if (entry.kind === 'percent') {
+        const value = Math.round((Number(entry.remaining) || 0) * 10) / 10;
+        return `${value}%`;
+      }
+      if (entry.kind === 'balance') {
+        const amount = Number(entry.amount);
+        return `${entry.currency ?? ''}${Number.isFinite(amount) ? amount.toFixed(2) : '—'}`;
+      }
+      return '—';
+    }
+
+    /**
+     * The caption under a provider's value: the window a percent covers, the
+     * wallet breakdown a balance carries, or the reason it is unavailable.
+     *
+     * @param {any} entry
+     * @returns {string}
+     */
+    function caption(entry) {
+      if (!entry) return '';
+      if (entry.kind === 'percent') {
+        const minutes = Math.max(1, Math.round((Number(entry.resetsInMs) || 0) / 60000));
+        return t('windowReset', { period: entry.period ?? '', minutes });
+      }
+      if (entry.kind === 'balance') return entry.detail ?? '';
+      return `${t('unavailable')}: ${entry.reason ?? ''}`;
+    }
+
+    /**
+     * The extra line a percent entry adds: weekly context the Host reports.
+     *
+     * @param {any} entry
+     * @returns {string}
+     */
+    function subLine(entry) {
+      return entry?.kind === 'percent' ? entry.detail ?? '' : '';
+    }
+
+    /**
+     * Headroom class for one provider, driving its dot, value tint, and bar.
+     *
+     * @param {any} entry
+     * @returns {'danger' | 'warn' | 'ok' | 'muted'}
+     */
+    function toneOf(entry) {
+      if (!entry) return 'muted';
+      if (entry.kind === 'percent') {
+        const remaining = Number(entry.remaining) || 0;
+        return remaining <= 20 ? 'danger' : remaining <= 50 ? 'warn' : 'ok';
+      }
+      return entry.kind === 'balance' ? 'ok' : 'muted';
+    }
+
+    /**
+     * The theme token for one headroom class.
+     *
+     * @param {'danger' | 'warn' | 'ok' | 'muted'} tone
+     * @returns {string}
+     */
+    function colorOf(tone) {
+      if (tone === 'danger') return 'var(--dsw-alias-state-error-primary, #d13438)';
+      if (tone === 'warn') return 'var(--dsw-alias-state-warn-primary, #c47f17)';
+      if (tone === 'ok') return 'var(--dsw-alias-state-success-primary, #2ea043)';
+      return 'var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.6))';
+    }
+
+    /**
+     * The model-directory service, resolved lazily. Plugin activation order is
+     * not guaranteed: reading it once at `apply` time can run before
+     * `ui-model-selection` registers it, and a single failed read would leave
+     * the current model unknown forever. The pill re-resolves on every poll.
+     */
+    let hostCtx = null;
+    let modelDirectories = null;
+
+    /**
+     * Resolve the service through the captured context, caching success only.
+     *
+     * @returns {any} the service, or null while it is not yet registered
+     */
+    function resolveModelDirectories() {
+      if (modelDirectories) return modelDirectories;
+      if (!hostCtx) return null;
+      // `ctx.get` is the sanctioned lookup; the property read is a fallback
+      // for contexts that only expose injected services as properties. Both
+      // are guarded: an undeclared property read throws on a Cordis proxy.
+      try {
+        if (typeof hostCtx.get === 'function') {
+          modelDirectories = hostCtx.get('modelDirectories') ?? null;
+        }
+      } catch {
+        /* not registered yet; retried on the next poll */
+      }
+      if (!modelDirectories) {
+        try {
+          modelDirectories = hostCtx.modelDirectories ?? null;
+        } catch {
+          /* not injected; retried on the next poll */
+        }
+      }
+      return modelDirectories;
+    }
+
+    /**
+     * Read the session's current model selection, or null while unknown.
+     * Every failure mode (no service yet, session scope not bound, catalog not
+     * folded) throws or returns nothing; callers simply retry on the next poll.
+     *
+     * @param {string} sessionId
+     * @returns {{provider: string, model: string} | null}
+     */
+    function readCurrentModel(sessionId) {
+      const dirs = resolveModelDirectories();
+      if (!dirs || !sessionId) return null;
+      try {
+        const current = dirs.directoryFor(sessionId).store.getSnapshot()?.current;
+        if (current?.provider && current?.model) {
+          return { provider: String(current.provider), model: String(current.model) };
+        }
+      } catch {
+        /* session not bound yet; the next poll retries */
+      }
+      return null;
+    }
+
+    /**
+     * Which quota adapter speaks for one model-provider route. The model
+     * selection names routes (`minimax-cn`, `xiaomi`, `deepseek-official`),
+     * the snapshot names adapters (`minimax-coding-plan`, `xiaomi-balance`),
+     * so each family matches on its own aliases.
+     */
+    const PROVIDER_FAMILIES = [
+      ['minimax', ['minimax']],
+      ['xiaomi', ['xiaomi', 'mimo']],
+      ['deepseek', ['deepseek']],
+      ['openrouter', ['openrouter']],
+      ['moonshot', ['moonshot', 'kimi']],
+    ];
+
+    /**
+     * Move the entry that speaks for the current model's provider to the front,
+     * so the pill headline and the panel lead with that provider's allowance.
+     *
+     * @param {any[]} entries
+     * @param {string} [currentProvider] provider route id of the current model
+     * @returns {any[]}
+     */
+    function prioritize(entries, currentProvider) {
+      if (!currentProvider || entries.length < 2) return entries;
+      const key = currentProvider.toLowerCase();
+      const family = PROVIDER_FAMILIES.find(([, aliases]) =>
+        aliases.some((alias) => key.includes(alias)),
+      );
+      const hit = entries.find((entry) => {
+        const id = String(entry.provider ?? '').toLowerCase();
+        return family ? id.startsWith(family[0]) : id.includes(key);
+      });
+      return hit ? [hit, ...entries.filter((entry) => entry !== hit)] : entries;
+    }
+
+    /**
+     * The pill: a compact percentage or amount, expandable into a panel.
+     *
+     * @param {any} props
+     */
+    function QuotaPill(props) {
+      const [snapshot, setSnapshot] = useState(null);
+      const [open, setOpen] = useState(false);
+      const [error, setError] = useState('');
+      const [currentModel, setCurrentModel] = useState(null);
+      const rootRef = useRef(null);
+      const timerRef = useRef(null);
+
+      const load = useCallback(async (force) => {
+        try {
+          const data = await fetchSnapshot(force);
+          setSnapshot(data);
+          setError('');
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }, []);
+
+      // The session's current model decides which provider leads the pill.
+      // Poll instead of trusting one read: the service registers late, the
+      // session scope binds late, and the catalog folds late — any of which
+      // makes an immediate read empty. 1.5s of in-memory snapshot reads costs
+      // nothing and a store subscription (when present) makes switches instant.
+      useEffect(() => {
+        const sessionId = props.sessionId;
+        if (!sessionId) {
+          setCurrentModel(null);
+          return undefined;
+        }
+        let stopped = false;
+        let unsubscribe;
+        const read = () => {
+          if (stopped) return;
+          const found = readCurrentModel(sessionId);
+          setCurrentModel((previous) => {
+            if (found === null) return previous; // keep last known; never flicker to unknown
+            if (previous && previous.provider === found.provider && previous.model === found.model) {
+              return previous;
+            }
+            return found;
+          });
+          if (!unsubscribe) {
+            try {
+              const store = resolveModelDirectories()?.directoryFor(sessionId)?.store;
+              if (store && typeof store.subscribe === 'function') {
+                const result = store.subscribe(read);
+                if (typeof result === 'function') unsubscribe = result;
+              }
+            } catch {
+              /* polling covers it */
+            }
+          }
+        };
+        read();
+        const poll = setInterval(read, 1500);
+        return () => {
+          stopped = true;
+          clearInterval(poll);
+          if (typeof unsubscribe === 'function') unsubscribe();
+        };
+      }, [props.sessionId]);
+
+      useEffect(() => {
+        load(false);
+        const seconds = snapshot?.refreshSeconds ?? 60;
+        timerRef.current = setInterval(() => load(false), Math.max(15, seconds) * 1000);
+        return () => {
+          if (timerRef.current) clearInterval(timerRef.current);
+        };
+        // The interval follows the period the Host states.
+      }, [load, snapshot?.refreshSeconds]);
+
+      useEffect(() => {
+        if (!open) return undefined;
+        const onKey = (event) => {
+          if (event.key === 'Escape') setOpen(false);
+        };
+        const onClick = (event) => {
+          if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false);
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('mousedown', onClick);
+        return () => {
+          document.removeEventListener('keydown', onKey);
+          document.removeEventListener('mousedown', onClick);
+        };
+      }, [open]);
+
+      // Lead with the current model's provider: the pill headline and the
+      // panel's first row both follow this order.
+      const entries = prioritize(snapshot?.providers ?? [], currentModel?.provider);
+      const primary = entries[0];
+      const headline = !primary
+        ? error
+          ? t('unavailable')
+          : t('pill.label')
+        : formatValue(primary);
+
+      const tone = toneOf(primary);
+
+      const containerStyle = { position: 'relative', display: 'inline-flex', alignItems: 'center' };
+
+      // Theme tokens carry both modes: `--dsw-alias-card-fill` is neutral-50 in
+      // light and neutral-850 in dark, `label-primary` flips with it. The
+      // system `Canvas`/`CanvasText` fallbacks follow the UA color scheme, so a
+      // missing token still renders legibly instead of white-on-white.
+      const buttonStyle = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '6px',
+        height: '28px',
+        padding: '0 10px',
+        borderRadius: '999px',
+        border: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.3))',
+        background: 'var(--dsw-alias-card-fill, Canvas)',
+        color: 'var(--dsw-alias-label-primary, CanvasText)',
+        font: 'inherit',
+        fontSize: '12px',
+        lineHeight: 1,
+        cursor: 'pointer',
+      };
+
+      const dotStyle = {
+        width: '7px',
+        height: '7px',
+        borderRadius: '50%',
+        background: colorOf(tone),
+        flex: '0 0 auto',
+      };
+
+      const panelStyle = {
+        position: 'absolute',
+        bottom: 'calc(100% + 8px)',
+        left: '0',
+        minWidth: '292px',
+        maxWidth: '344px',
+        borderRadius: '12px',
+        border: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.3))',
+        background: 'var(--dsw-alias-card-fill, Canvas)',
+        color: 'var(--dsw-alias-label-primary, CanvasText)',
+        boxShadow: '0 12px 32px rgba(0, 0, 0, 0.18)',
+        fontSize: '12px',
+        zIndex: 40,
+        overflow: 'hidden',
+      };
+
+      const headerStyle = {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+        padding: '10px 14px 9px',
+        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2))',
+      };
+
+      const titleStyle = { fontWeight: 600, fontSize: '13px' };
+
+      const modelLineStyle = {
+        marginTop: '2px',
+        fontSize: '11px',
+        lineHeight: 1.4,
+        color: 'var(--dsw-alias-label-secondary, CanvasText)',
+        fontVariantNumeric: 'tabular-nums',
+      };
+
+      const refreshStyle = {
+        font: 'inherit',
+        fontSize: '11px',
+        lineHeight: 1,
+        padding: '5px 10px',
+        borderRadius: '7px',
+        border: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.3))',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary, CanvasText)',
+        cursor: 'pointer',
+      };
+
+      const emptyStyle = {
+        padding: '14px',
+        color: 'var(--dsw-alias-label-secondary, CanvasText)',
+      };
+
+      const sectionStyle = {
+        padding: '10px 14px',
+        borderTop: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.16))',
+      };
+
+      const headRowStyle = {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+      };
+
+      const nameStyle = {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '7px',
+        fontWeight: 500,
+        fontSize: '12.5px',
+      };
+
+      const valueStyle = (entry) => ({
+        fontWeight: 600,
+        fontSize: '14px',
+        fontVariantNumeric: 'tabular-nums',
+        color:
+          entry.kind === 'percent'
+            ? colorOf(toneOf(entry))
+            : entry.kind === 'balance'
+              ? 'var(--dsw-alias-label-primary, CanvasText)'
+              : 'var(--dsw-alias-label-tertiary, CanvasText)',
+      });
+
+      const barTrackStyle = {
+        height: '4px',
+        borderRadius: '2px',
+        marginTop: '8px',
+        background: 'var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.22))',
+        overflow: 'hidden',
+      };
+
+      const captionStyle = {
+        marginTop: '5px',
+        fontSize: '11.5px',
+        lineHeight: 1.5,
+        color: 'var(--dsw-alias-label-secondary, CanvasText)',
+      };
+
+      const subStyle = {
+        marginTop: '2px',
+        fontSize: '11px',
+        lineHeight: 1.5,
+        color: 'var(--dsw-alias-label-tertiary, CanvasText)',
+      };
+
+      return h(
+        'span',
+        { ref: rootRef, style: containerStyle },
+        h(
+          'button',
+          {
+            type: 'button',
+            style: buttonStyle,
+            title: [
+              ...(currentModel ? [t('currentModel', { model: currentModel.model })] : []),
+              ...entries.map((entry) => {
+                const parts = [caption(entry), subLine(entry)].filter(Boolean);
+                return `${entry.label}: ${parts.join(' · ')}`;
+              }),
+            ].join('\n'),
+            'aria-expanded': open,
+            onClick: () => {
+              setOpen((value) => !value);
+              if (!open) load(false);
+            },
+          },
+          h('span', { style: dotStyle, 'aria-hidden': true }),
+          h('span', null, headline),
+        ),
+        open
+          ? h(
+              'div',
+              { style: panelStyle, role: 'dialog', 'aria-label': t('panel.title') },
+              h(
+                'div',
+                { style: headerStyle },
+                h(
+                  'div',
+                  null,
+                  h('div', { style: titleStyle }, t('panel.title')),
+                  currentModel
+                    ? h(
+                        'div',
+                        { style: modelLineStyle },
+                        t('currentModel', { model: currentModel.model }),
+                      )
+                    : null,
+                ),
+                h(
+                  'button',
+                  { type: 'button', style: refreshStyle, onClick: () => load(true) },
+                  t('refresh'),
+                ),
+              ),
+              entries.length === 0
+                ? h(
+                    'div',
+                    { style: emptyStyle },
+                    error ? t('queryFailed', { reason: error }) : t('noProviders'),
+                  )
+                : entries.map((entry, index) => {
+                    const rowTone = toneOf(entry);
+                    const captionText = caption(entry);
+                    const subText = subLine(entry);
+                    const percent = entry.kind === 'percent';
+                    const width = Math.max(0, Math.min(100, Number(entry.remaining) || 0));
+                    return h(
+                      'div',
+                      {
+                        key: entry.provider ?? entry.label,
+                        style: index === 0 ? { ...sectionStyle, borderTop: 'none' } : sectionStyle,
+                      },
+                      h(
+                        'div',
+                        { style: headRowStyle },
+                        h(
+                          'span',
+                          { style: nameStyle },
+                          h('span', {
+                            style: {
+                              width: '7px',
+                              height: '7px',
+                              borderRadius: '50%',
+                              background: colorOf(rowTone),
+                              flex: '0 0 auto',
+                            },
+                            'aria-hidden': true,
+                          }),
+                          entry.label,
+                        ),
+                        h('span', { style: valueStyle(entry) }, formatValue(entry)),
+                      ),
+                      percent
+                        ? h(
+                            'div',
+                            { style: barTrackStyle, 'aria-hidden': true },
+                            h('div', {
+                              style: {
+                                height: '100%',
+                                width: `${width}%`,
+                                background: colorOf(rowTone),
+                                borderRadius: '2px',
+                                transition: 'width 320ms ease',
+                              },
+                            }),
+                          )
+                        : null,
+                      captionText
+                        ? h('div', { style: captionStyle }, captionText)
+                        : null,
+                      subText ? h('div', { style: subStyle }, subText) : null,
+                    );
+                  }),
+            )
+          : null,
+      );
+    }
+
+    return {
+      // `locale` is declared because `apply` reads `ctx.locale`; a Cordis context
+      // throws on an undeclared service read, and optional chaining cannot catch
+      // that — the property access itself is what throws.
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        try {
+          if (typeof ctx.locale.register === 'function') {
+            ctx.effect(
+              () => ctx.locale.register(NS, { zh, en }),
+              'dsh-quota-monitor: dictionaries',
+            );
+          }
+          if (typeof ctx.locale.bind === 'function') {
+            boundT = ctx.locale.bind(NS);
+          }
+        } catch {
+          boundT = null;
+        }
+        // Capture the context so the pill can resolve the model-directory
+        // service lazily: activation order is not guaranteed, and one read at
+        // apply time can precede that service's registration.
+        hostCtx = ctx;
+        resolveModelDirectories();
+        ctx.slots.inject('conversation.composer.dock', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.composer.dock',
+              id: 'dsh-quota-monitor.pill',
+              order: 2,
+              locale: NS,
+              label: () => t('pill.label'),
+            },
+            QuotaPill,
+          ),
+        );
+      },
+    };
+  },
+});

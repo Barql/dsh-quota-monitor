@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Monitor de cuota",
+    "description": "Muestra junto al selector de modelo la cuota de cuenta de los proveedores configurados y permite al modelo consultar las mismas cifras."
+  },
+  "quota": {
+    "pill": "Cuota de cuenta",
+    "panelTitle": "Cuota de cuenta",
+    "refresh": "Actualizar",
+    "unavailable": "No disponible"
+  }
+}

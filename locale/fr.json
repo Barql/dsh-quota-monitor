@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Suivi du quota",
+    "description": "Affiche à côté du sélecteur de modèle le quota des fournisseurs configurés et permet au modèle d'interroger les mêmes chiffres."
+  },
+  "quota": {
+    "pill": "Quota du compte",
+    "panelTitle": "Quota du compte",
+    "refresh": "Actualiser",
+    "unavailable": "Indisponible"
+  }
+}

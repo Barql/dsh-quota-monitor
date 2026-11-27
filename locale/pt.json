@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Monitor de cota",
+    "description": "Mostra ao lado do seletor de modelo a cota de conta dos provedores configurados e permite que o modelo consulte os mesmos números."
+  },
+  "quota": {
+    "pill": "Cota da conta",
+    "panelTitle": "Cota da conta",
+    "refresh": "Atualizar",
+    "unavailable": "Indisponível"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Kontingentüberwachung",
+    "description": "Zeigt neben der Modellauswahl das Kontingent der konfigurierten Modellanbieter an und ermöglicht dem Modell dieselben Zahlen abzufragen."
+  },
+  "quota": {
+    "pill": "Kontingent",
+    "panelTitle": "Kontingent",
+    "refresh": "Aktualisieren",
+    "unavailable": "Nicht verfügbar"
+  }
+}
