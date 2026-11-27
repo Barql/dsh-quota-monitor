@@ -15,7 +15,9 @@
       "deepseek-balance": "DeepSeek",
       "mimo-balance": "MiMo",
       "openrouter-balance": "OpenRouter",
-      "moonshot-balance": "Moonshot"
+      "moonshot-balance": "Moonshot",
+      "zhipu-balance": "智谱",
+      "zhipu-coding-plan": "智谱编码套餐"
     }
   }
 }

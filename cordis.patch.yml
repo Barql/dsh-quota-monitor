@@ -8,5 +8,7 @@
           - minimax-coding-plan
           - xiaomi-balance
           - deepseek-account
+          - zhipu-balance
+          - zhipu-coding-plan
         # 浏览器端自动刷新间隔（秒）
         refreshSeconds: 60

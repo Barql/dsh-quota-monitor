@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
       'queryFailed': '查询失败：{reason}',
       'unavailable': '无法查询',
       'windowReset': '{period} · {minutes} 分钟后重置',
+      'loading': '加载中…',
       'currentModel': '当前模型 {model}',
     };
 
@@ -40,6 +41,7 @@ window.__ModuleLoader__.load({
       'queryFailed': 'Query failed: {reason}',
       'unavailable': 'Unavailable',
       'windowReset': '{period} · resets in {minutes} min',
+      'loading': 'Loading…',
       'currentModel': 'Current model {model}',
     };
 
@@ -120,7 +122,11 @@ window.__ModuleLoader__.load({
     function caption(entry) {
       if (!entry) return '';
       if (entry.kind === 'percent') {
-        const minutes = Math.max(1, Math.round((Number(entry.resetsInMs) || 0) / 60000));
+        const ms = Number(entry.resetsInMs);
+        // An absent window is not "1 minute away": show the period alone
+        // rather than a reset time the Host never reported.
+        if (!Number.isFinite(ms) || ms <= 0) return entry.period ?? '';
+        const minutes = Math.max(1, Math.round(ms / 60000));
         return t('windowReset', { period: entry.period ?? '', minutes });
       }
       if (entry.kind === 'balance') return entry.detail ?? '';
@@ -149,7 +155,12 @@ window.__ModuleLoader__.load({
         const remaining = Number(entry.remaining) || 0;
         return remaining <= 20 ? 'danger' : remaining <= 50 ? 'warn' : 'ok';
       }
-      return entry.kind === 'balance' ? 'ok' : 'muted';
+      if (entry.kind !== 'balance') return 'muted';
+      // The dot is the at-a-glance signal: an empty wallet must not read as
+      // healthy green. Unreadable amounts stay neutral instead of alarming.
+      const amount = Number(entry.amount);
+      if (!Number.isFinite(amount)) return 'muted';
+      return amount <= 0 ? 'danger' : 'ok';
     }
 
     /**
@@ -236,6 +247,7 @@ window.__ModuleLoader__.load({
       ['deepseek', ['deepseek']],
       ['openrouter', ['openrouter']],
       ['moonshot', ['moonshot', 'kimi']],
+      ['zhipu', ['zhipu', 'bigmodel', 'zai', 'glm']],
     ];
 
     /**
@@ -252,10 +264,16 @@ window.__ModuleLoader__.load({
       const family = PROVIDER_FAMILIES.find(([, aliases]) =>
         aliases.some((alias) => key.includes(alias)),
       );
-      const hit = entries.find((entry) => {
-        const id = String(entry.provider ?? '').toLowerCase();
-        return family ? id.startsWith(family[0]) : id.includes(key);
-      });
+      // A route may name one adapter exactly (`zhipu-coding-plan`), be a
+      // prefix of it (`zhipu`), or merely share the family (`zai` → the
+      // zhipu-* adapters). A bare family route cannot say which of the
+      // family's rows matters — plan or balance — so config order decides.
+      const idOf = (entry) => String(entry.provider ?? '').toLowerCase();
+      const hit =
+        entries.find((entry) => idOf(entry) === key) ??
+        entries.find((entry) => idOf(entry).startsWith(key)) ??
+        (family ? entries.find((entry) => idOf(entry).startsWith(family[0])) : undefined) ??
+        entries.find((entry) => idOf(entry).includes(key));
       return hit ? [hit, ...entries.filter((entry) => entry !== hit)] : entries;
     }
 
@@ -553,7 +571,11 @@ window.__ModuleLoader__.load({
                 ? h(
                     'div',
                     { style: emptyStyle },
-                    error ? t('queryFailed', { reason: error }) : t('noProviders'),
+                    error
+                      ? t('queryFailed', { reason: error })
+                      : snapshot
+                        ? t('noProviders')
+                        : t('loading'),
                   )
                 : entries.map((entry, index) => {
                     const rowTone = toneOf(entry);
