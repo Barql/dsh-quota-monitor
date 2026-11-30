@@ -2,15 +2,9 @@
     - id: dsh-quota-monitor
       name: '@local/dsh-quota-monitor'
       config:
-        # 要查询额度的适配器 id，按显示顺序排列。
+        # 可查询的适配器 id 白名单（按显示顺序）。留空 = 插件自带的所有适配器
+        # 都可选；默认由「自动识别」挑出本机已配置凭据的那些，其余不出现在面板上。
         # 可用值见 README.md。
-        providers:
-          - minimax-coding-plan
-          - xiaomi-balance
-          - deepseek-account
-          # 编码套餐在前：编码会话里它才是相关的额度；没有套餐时前端会自动
-          # 改用后面的余额行，不会让胶囊标题显示为「—」。
-          - zhipu-coding-plan
-          - zhipu-balance
+        providers: []
         # 浏览器端自动刷新间隔（秒）
         refreshSeconds: 60

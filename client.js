@@ -31,6 +31,18 @@ window.__ModuleLoader__.load({
       'windowReset': '{period} · {minutes} 分钟后重置',
       'loading': '加载中…',
       'currentModel': '当前模型 {model}',
+      'config': '配置',
+      'config.title': '显示哪些厂商',
+      'config.hint': '取消勾选即不展示该厂商的额度。',
+      'autoDetect': '自动识别',
+      'autoDetect.hint': '只展示已配置凭据的厂商，新增凭据后自动出现。',
+      'configured': '已配置',
+      'notConfigured': '未配置',
+      'kind.percent': '套餐额度',
+      'kind.balance': '账户余额',
+      'save': '保存',
+      'cancel': '取消',
+      'saved': '已保存',
       // The Host answers with its own adapter labels; these are the names the
       // panel shows instead, so a Chinese UI reads 智谱 rather than "Zhipu".
       'provider.minimax-coding-plan': 'MiniMax',
@@ -54,6 +66,18 @@ window.__ModuleLoader__.load({
       'windowReset': '{period} · resets in {minutes} min',
       'loading': 'Loading…',
       'currentModel': 'Current model {model}',
+      'config': 'Settings',
+      'config.title': 'Which providers to show',
+      'config.hint': 'Untick a provider to hide its allowance.',
+      'autoDetect': 'Auto-detect',
+      'autoDetect.hint': 'Show only providers whose credentials are configured; new keys appear on their own.',
+      'configured': 'configured',
+      'notConfigured': 'not configured',
+      'kind.percent': 'plan quota',
+      'kind.balance': 'account balance',
+      'save': 'Save',
+      'cancel': 'Cancel',
+      'saved': 'Saved',
       'provider.minimax-coding-plan': 'MiniMax',
       'provider.minimax-coding-plan-global': 'MiniMax',
       'provider.xiaomi-balance': 'MiMo',
@@ -107,6 +131,40 @@ window.__ModuleLoader__.load({
     async function fetchSnapshot(force) {
       const url = `${ROUTE_PREFIX}/quota${force ? '?refresh=1' : ''}`;
       const response = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body = await response.json();
+      if (!body?.ok) throw new Error(body?.error ?? 'error');
+      return body.data;
+    }
+
+    /**
+     * Fetch the provider catalog: every adapter the plugin ships, whether a
+     * credential for it exists, and what the user currently has selected.
+     *
+     * @returns {Promise<any>}
+     */
+    async function fetchCatalog() {
+      const response = await fetch(`${ROUTE_PREFIX}/providers`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body = await response.json();
+      if (!body?.ok) throw new Error(body?.error ?? 'error');
+      return body.data;
+    }
+
+    /**
+     * Store the user's selection.
+     *
+     * @param {{ autoDetect: boolean, enabled: string[] }} state
+     * @returns {Promise<any>}
+     */
+    async function saveSelection(state) {
+      const response = await fetch(`${ROUTE_PREFIX}/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(state),
+      });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const body = await response.json();
       if (!body?.ok) throw new Error(body?.error ?? 'error');
@@ -336,6 +394,12 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false);
       const [error, setError] = useState('');
       const [currentModel, setCurrentModel] = useState(null);
+      // The configuration page: the catalog of every provider the plugin
+      // ships, and the draft the user is editing.
+      const [catalog, setCatalog] = useState(null);
+      const [editing, setEditing] = useState(false);
+      const [draft, setDraft] = useState(null);
+      const [saving, setSaving] = useState(false);
       const rootRef = useRef(null);
       const timerRef = useRef(null);
 
@@ -348,6 +412,48 @@ window.__ModuleLoader__.load({
           setError(err instanceof Error ? err.message : String(err));
         }
       }, []);
+
+      /**
+       * Open the configuration page: fetch the catalog and seed the draft
+       * with what the user currently has.
+       */
+      const openConfig = useCallback(async () => {
+        try {
+          const data = await fetchCatalog();
+          setCatalog(data);
+          setDraft({
+            autoDetect: data.autoDetect !== false,
+            enabled: new Set(data.enabled ?? []),
+            hidden: new Set(data.hidden ?? []),
+          });
+          setEditing(true);
+          setError('');
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }, []);
+
+      /**
+       * Store the draft and go back to the numbers.
+       */
+      const saveConfig = useCallback(async () => {
+        if (!draft) return;
+        setSaving(true);
+        try {
+          await saveSelection({
+            autoDetect: draft.autoDetect,
+            enabled: [...draft.enabled],
+            hidden: [...draft.hidden],
+          });
+          setEditing(false);
+          setDraft(null);
+          await load(true);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        } finally {
+          setSaving(false);
+        }
+      }, [draft, load]);
 
       // The session's current model decides which provider leads the pill.
       // Poll instead of trusting one read: the service registers late, the
@@ -508,6 +614,59 @@ window.__ModuleLoader__.load({
         cursor: 'pointer',
       };
 
+      const headerActionsStyle = {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '6px',
+      };
+
+      const editorStyle = { padding: '12px 14px 14px' };
+
+      const switchRowStyle = {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        cursor: 'pointer',
+      };
+
+      const hintStyle = {
+        marginTop: '4px',
+        fontSize: '11px',
+        lineHeight: 1.5,
+        color: 'var(--dsw-alias-label-secondary, CanvasText)',
+      };
+
+      const listStyle = {
+        marginTop: '10px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '2px',
+      };
+
+      const checkRowStyle = {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        padding: '5px 4px',
+        borderRadius: '7px',
+        cursor: 'pointer',
+      };
+
+      const checkNameStyle = { fontSize: '12px', flex: '1 1 auto' };
+
+      const checkTagStyle = {
+        fontSize: '10.5px',
+        color: 'var(--dsw-alias-label-tertiary, CanvasText)',
+        whiteSpace: 'nowrap',
+      };
+
+      const actionsStyle = {
+        marginTop: '12px',
+        display: 'flex',
+        gap: '8px',
+        justifyContent: 'flex-end',
+      };
+
       const emptyStyle = {
         padding: '14px',
         color: 'var(--dsw-alias-label-secondary, CanvasText)',
@@ -611,12 +770,122 @@ window.__ModuleLoader__.load({
                     : null,
                 ),
                 h(
-                  'button',
-                  { type: 'button', style: refreshStyle, onClick: () => load(true) },
-                  t('refresh'),
+                  'div',
+                  { style: headerActionsStyle },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      style: refreshStyle,
+                      onClick: () => {
+                        if (editing) {
+                          setEditing(false);
+                          setDraft(null);
+                          return;
+                        }
+                        openConfig();
+                      },
+                    },
+                    editing ? t('cancel') : t('config'),
+                  ),
+                  h(
+                    'button',
+                    { type: 'button', style: refreshStyle, onClick: () => load(true) },
+                    t('refresh'),
+                  ),
                 ),
               ),
-              entries.length === 0
+              editing
+                ? h(
+                    'div',
+                    { style: editorStyle },
+                    h(
+                      'label',
+                      { style: switchRowStyle },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: draft?.autoDetect ?? true,
+                        onChange: (event) =>
+                          setDraft((previous) =>
+                            previous
+                              ? { ...previous, autoDetect: event.target.checked }
+                              : previous,
+                          ),
+                      }),
+                      h('span', { style: { fontSize: '12px' } }, t('autoDetect')),
+                    ),
+                    h('div', { style: hintStyle }, t('autoDetect.hint')),
+                    h('div', { style: hintStyle }, t('config.hint')),
+                    h(
+                      'div',
+                      { style: listStyle },
+                      (catalog?.adapters ?? []).map((adapter) => {
+                        const auto = draft?.autoDetect !== false;
+                        // In automatic mode the tick follows what the machine
+                        // can answer for, and unticking hides that provider.
+                        // In manual mode an empty selection means "all", the
+                        // same rule the Host applies.
+                        const shown = auto
+                          ? adapter.detected && !draft?.hidden?.has(adapter.id)
+                          : (draft?.enabled?.size ?? 0) === 0 ||
+                            draft?.enabled?.has(adapter.id);
+                        const locked = auto && !adapter.detected;
+                        return h(
+                          'label',
+                          { key: adapter.id, style: checkRowStyle },
+                          h('input', {
+                            type: 'checkbox',
+                            checked: Boolean(shown),
+                            disabled: locked,
+                            onChange: (event) =>
+                              setDraft((previous) => {
+                                if (!previous) return previous;
+                                if (previous.autoDetect !== false) {
+                                  const hidden = new Set(previous.hidden ?? []);
+                                  if (event.target.checked) hidden.delete(adapter.id);
+                                  else hidden.add(adapter.id);
+                                  return { ...previous, hidden };
+                                }
+                                const enabled = new Set(previous.enabled ?? []);
+                                // An empty manual selection means "all", so the
+                                // first untick has to spell the list out.
+                                if (enabled.size === 0) {
+                                  for (const other of catalog?.adapters ?? []) {
+                                    enabled.add(other.id);
+                                  }
+                                }
+                                if (event.target.checked) enabled.add(adapter.id);
+                                else enabled.delete(adapter.id);
+                                return { ...previous, enabled };
+                              }),
+                          }),
+                          h('span', { style: checkNameStyle }, adapter.label),
+                          h(
+                            'span',
+                            { style: checkTagStyle },
+                            `${t(`kind.${adapter.kind}`)} · ${
+                              adapter.detected ? t('configured') : t('notConfigured')
+                            }`,
+                          ),
+                        );
+                      }),
+                    ),
+                    h(
+                      'div',
+                      { style: actionsStyle },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: refreshStyle,
+                          disabled: saving,
+                          onClick: () => saveConfig(),
+                        },
+                        saving ? t('loading') : t('save'),
+                      ),
+                    ),
+                  )
+                : entries.length === 0
                 ? h(
                     'div',
                     { style: emptyStyle },

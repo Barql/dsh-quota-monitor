@@ -13,6 +13,8 @@
  */
 
 import { ADAPTERS, runAdapter } from './lib/providers.js';
+import { adapterCatalog, detectAdapters, selectAdapters } from './lib/catalog.js';
+import { readState, statePath, writeState } from './lib/state.js';
 
 export const name = 'dsh-quota-monitor';
 
@@ -27,6 +29,12 @@ const ROUTE_PREFIX = '/dsh-quota-monitor';
 
 /** How long a fetched snapshot stays fresh. */
 const CACHE_TTL_MS = 60_000;
+
+/** How long the credential detection stays fresh. */
+const DETECT_TTL_MS = 20_000;
+
+/** The largest configuration body the route accepts. */
+const MAX_BODY_BYTES = 64 * 1024;
 
 /**
  * Write a JSON response.
@@ -71,20 +79,82 @@ function isTrusted(req) {
 }
 
 /**
+ * Read a request body, refusing anything larger than the limit. The route
+ * only ever accepts a small JSON object, so a bounded read is enough.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {Promise<string>}
+ */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('请求体过大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/**
  * @param {object} ctx
  * @param {object} config
  */
 export function apply(ctx, config) {
-  const providers = Array.isArray(config?.providers) ? config.providers : ['minimax-coding-plan'];
+  // The deployment's allowlist. An empty list means every adapter the plugin
+  // ships is on offer.
+  const allowed = Array.isArray(config?.providers) ? config.providers : [];
   const refreshSeconds = Number(config?.refreshSeconds ?? 60);
+  const catalog = adapterCatalog();
+  const path = statePath();
 
   /** @type {{ at: number, data: any } | undefined} */
   let cache;
   /** @type {Promise<any> | undefined} */
   let inflight;
+  /** @type {{ at: number, ids: Set<string> } | undefined} */
+  let detection;
 
   /**
-   * Fetch every configured provider, in parallel, and cache the snapshot.
+   * The adapters this machine can answer for, cached briefly: a credential
+   * added mid-session should show up without a restart, but not cost a
+   * credential read on every poll.
+   *
+   * @returns {Promise<Set<string>>}
+   */
+  const detected = async () => {
+    const now = Date.now();
+    if (detection && now - detection.at < DETECT_TTL_MS) return detection.ids;
+    const ids = await detectAdapters(ctx);
+    detection = { at: now, ids };
+    return ids;
+  };
+
+  /**
+   * The adapters to show, honouring the user's selection.
+   *
+   * @returns {Promise<string[]>}
+   */
+  const selected = async () => {
+    const state = readState(path.file);
+    const ids = selectAdapters({
+      catalog,
+      allowed,
+      state,
+      detected: await detected(),
+    });
+    return ids.map((entry) => entry.id);
+  };
+
+  /**
+   * Fetch every selected provider, in parallel, and cache the snapshot.
    *
    * @param {boolean} force
    * @returns {Promise<any>}
@@ -94,8 +164,9 @@ export function apply(ctx, config) {
     if (!force && cache && now - cache.at < CACHE_TTL_MS) return cache.data;
     if (inflight) return inflight;
     inflight = (async () => {
+      const chosen = await selected();
       const results = await Promise.all(
-        providers.map(async (adapterId) => {
+        chosen.map(async (adapterId) => {
           const adapter = ADAPTERS[adapterId];
           const label = adapter?.label ?? adapterId;
           if (!adapter) {
@@ -109,9 +180,11 @@ export function apply(ctx, config) {
           return runAdapter(ctx, adapterId);
         }),
       );
+      const state = readState(path.file);
       const data = {
         updatedAt: Date.now(),
         refreshSeconds,
+        autoDetect: state.autoDetect,
         providers: results,
       };
       cache = { at: Date.now(), data };
@@ -146,14 +219,60 @@ export function apply(ctx, config) {
                 return;
               }
               if (url.pathname === `${ROUTE_PREFIX}/providers`) {
+                const state = readState(path.file);
+                const detectedIds = await detected();
+                const chosen = new Set(
+                  selectAdapters({
+                    catalog,
+                    allowed,
+                    state,
+                    detected: detectedIds,
+                  }).map((entry) => entry.id),
+                );
                 writeJson(res, 200, {
                   ok: true,
-                  data: providers.map((id) => ({
-                    id,
-                    label: ADAPTERS[id]?.label ?? id,
-                    kind: ADAPTERS[id]?.kind ?? 'unknown',
-                  })),
+                  data: {
+                    autoDetect: state.autoDetect,
+                    enabled: state.enabled,
+                    hidden: state.hidden,
+                    adapters: catalog.map((entry) => ({
+                      ...entry,
+                      detected: detectedIds.has(entry.id),
+                      selected: chosen.has(entry.id),
+                    })),
+                  },
                 });
+                return;
+              }
+              if (url.pathname === `${ROUTE_PREFIX}/settings`) {
+                if (req.method === 'POST') {
+                  const body = await readBody(req);
+                  let parsed;
+                  try {
+                    parsed = body ? JSON.parse(body) : {};
+                  } catch {
+                    writeJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
+                    return;
+                  }
+                  const known = new Set(catalog.map((entry) => entry.id));
+                  const enabled = Array.isArray(parsed?.enabled)
+                    ? parsed.enabled.filter((id) => known.has(id))
+                    : [];
+                  const hidden = Array.isArray(parsed?.hidden)
+                    ? parsed.hidden.filter((id) => known.has(id))
+                    : [];
+                  const next = writeState(path.file, {
+                    autoDetect: parsed?.autoDetect !== false,
+                    enabled,
+                    hidden,
+                  });
+                  // The selection decides what is queried, so the cached
+                  // snapshot is stale the moment it changes.
+                  cache = undefined;
+                  writeJson(res, 200, { ok: true, data: next });
+                  return;
+                }
+                writeJson(res, 200, { ok: true, data: { ...readState(path.file), path: path.file } });
                 return;
               }
               writeJson(res, 404, { ok: false, error: 'not found' });
@@ -214,6 +333,7 @@ export function apply(ctx, config) {
 
   return () => {
     cache = undefined;
+    detection = undefined;
   };
 }
 

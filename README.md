@@ -106,6 +106,31 @@ fallback, with `currentValue` against `usage` behind it. A key outside a plan
 reports `unavailable` with the reason, rather than a percentage it cannot
 compute.
 
+## Choosing which providers to show
+
+The panel's **配置 / Settings** button opens the configuration page: one row
+per provider the plugin ships, each with the kind of number it reports and
+whether a credential for it exists on this machine.
+
+Two modes:
+
+- **自动识别 / Auto-detect** (the default) — the panel shows exactly the
+  providers this machine can answer for. A provider whose key is missing
+  never appears; a key added later appears on its own, without a restart.
+  Untick a provider to hide it even though it is configured.
+- **Manual** — tick the providers to show. An empty selection means all of
+  them.
+
+The choice is per profile and stored beside the profile's other state, in
+`dsh-quota-monitor.json` inside the profile directory. It does not rewrite the
+plugin's configuration, so a deployment's `providers` allowlist stays what it
+is: the list of providers the plugin may show at all.
+
+Detection reads the credential service for a value, never the secret: a
+provider counts as configured when one of its references resolves to
+something. DeepSeek's account adapter reads a Host service instead of a key,
+so it counts as configured when that service is composed.
+
 ## Configuration
 
 The plugin reads its settings from `cordis.patch.yml`:
@@ -114,15 +139,18 @@ The plugin reads its settings from `cordis.patch.yml`:
 - id: dsh-quota-monitor
   name: '@local/dsh-quota-monitor'
   config:
-    providers:
-      - minimax-coding-plan
-      - xiaomi-balance
-      - deepseek-account
+    providers: []
     refreshSeconds: 60
 ```
 
-`providers` lists the adapter ids to query, in display order. `refreshSeconds`
-is the browser refresh interval. Each provider request is bounded to 15 seconds.
+`providers` is the allowlist of adapter ids the plugin may show, in display
+order; an empty list means every adapter the plugin ships is on offer.
+`refreshSeconds` is the browser refresh interval. Each provider request is
+bounded to 15 seconds.
+
+What actually shows is the intersection of that allowlist and the user's
+choice in the configuration page — which, in the default automatic mode, is
+the set of providers this machine holds a credential for.
 
 ## The tool
 
