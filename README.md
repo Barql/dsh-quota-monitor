@@ -26,6 +26,8 @@ its reason in the panel.
 | `deepseek-balance` | DeepSeek | Pay-as-you-go account balance | `DEEPSEEK_API_KEY` |
 | `openrouter-balance` | OpenRouter | Credit balance | `OPENROUTER_API_KEY` |
 | `moonshot-balance` | Moonshot / Kimi | Account balance | `MOONSHOTAI_API_KEY` |
+| `zhipu-balance` | Zhipu / BigModel (China + z.ai) | Pay-as-you-go wallet balance, plus token resource packages | `ZHIPU_API_KEY`, `BIGMODEL_API_KEY` or `ZAI_API_KEY` |
+| `zhipu-coding-plan` | Zhipu / BigModel (China + z.ai) | Coding-plan allowance for the five-hour and weekly windows | same as `zhipu-balance` |
 
 A provider whose credential is absent reports itself as unavailable rather than
 failing the whole snapshot, so a partially configured deployment still renders
@@ -45,6 +47,41 @@ number it cannot honestly compute.
 A Platform sign-in stores no API key: the grant lives in the Harness account
 service, and `deepseek-account` reads the wallets through that service. A
 deployment holding `DEEPSEEK_API_KEY` instead uses `deepseek-balance`.
+
+### Zhipu reads the platform's own gateway
+
+Zhipu publishes no balance API in its main documentation, so both adapters
+read the business gateway the console itself uses (`/api/biz/...` for money,
+`/api/monitor/...` for plan windows). The China station (`open.bigmodel.cn`)
+and the international station (`api.z.ai`) expose the same paths; they differ
+in host, currency, and which key they accept.
+
+The gateway answers HTTP 200 even when it refuses a key —
+`{"code":401,"msg":"令牌已过期或验证不正确","success":false}` — so the adapter
+checks the envelope rather than the status line, and treats a code of `401`
+or `1000` as a credential problem instead of trusting either station's
+wording, which differs by language.
+
+Each adapter walks the stations in order, China first, and at each station
+tries every credential it holds — `ZHIPU_API_KEY` or `BIGMODEL_API_KEY` for
+China, `ZAI_API_KEY` or `ZHIPU_API_KEY` for z.ai — so a plan key stored under
+one name still answers while another key at the same station is also
+configured. The first answer that carries a number wins; a refused key, an
+empty wallet, an account without a plan, or a missing credential simply
+moves the walk on. A `Bearer` rejection is retried with the raw key before a
+key is given up on, because both forms are in circulation for these paths.
+When no station carries a number, the reasons are joined so the panel can
+say which station wanted which credential and what each one replied.
+
+`zhipu-balance` reads the cash account report, then the token resource
+packages; a package-list failure never hides a balance the report already
+gave. The amount is the wallet balance — ¥ on the China station, $ on z.ai —
+and token packages appear as context, because they are a separate allowance
+that cannot be spent as cash.
+
+`zhipu-coding-plan` reads the plan's five-hour session window and reports the
+week alongside it. A key outside a plan reports `unavailable` with the
+reason, rather than a percentage it cannot compute.
 
 ## Configuration
 
