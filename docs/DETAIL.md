@@ -1,1 +1,1 @@
-![Provider allowance pills in the composer dock, and the panel listing each provider's remaining amount](preview.svg)
+![The quota panel: MiMo balance first, MiniMax 5-hour window at 22%, DeepSeek empty wallet](preview.png)

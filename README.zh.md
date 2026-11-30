@@ -9,7 +9,7 @@
 金额——并让模型也能查询同一组数字。
 
 <p align="center">
-  <img src="docs/preview.svg" alt="输入框工具栏中的额度胶囊，点开为每厂商一行的面板" width="520" />
+  <img src="docs/preview.png" alt="额度面板：MiMo 余额在最上，MiniMax 5 小时窗口 22%，DeepSeek 空钱包" width="460" />
 </p>
 
 ## 功能亮点

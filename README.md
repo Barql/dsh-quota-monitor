@@ -10,7 +10,7 @@ plan quota as a percentage, a wallet as an amount — and lets the model query
 the same numbers.
 
 <p align="center">
-  <img src="docs/preview.svg" alt="The quota pill in the composer dock, opening into a panel with one row per provider" width="520" />
+  <img src="docs/preview.png" alt="The quota panel: MiMo balance first, MiniMax 5-hour window at 22%, DeepSeek empty wallet" width="460" />
 </p>
 
 ## Highlights

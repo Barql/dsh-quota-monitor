@@ -1,1 +1,1 @@
-![输入框工具栏中的各提供商额度胶囊，以及列出每个提供商剩余额度的面板](preview.svg)
+![额度面板：MiMo 余额在最上，MiniMax 5 小时窗口 22%，DeepSeek 空钱包](preview.png)
