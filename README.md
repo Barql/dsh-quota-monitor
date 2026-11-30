@@ -1,5 +1,7 @@
 # Quota monitor
 
+> English · [简体中文](README.zh.md)
+
 Shows the account allowance of the configured model providers next to the model
 selector, and lets the model query the same numbers.
 
@@ -16,7 +18,7 @@ red at 20% or below. A provider that cannot be queried shows a neutral dot and
 its reason in the panel. An empty wallet is red: it is a zero, not a healthy
 balance.
 
-The pill leads with the provider of the model's the session is using, so the
+The pill leads with the provider of the model the session is using, so the
 number on it is the one that bounds the current work. When that provider's row
 carries no number — no plan, no key — the next row of the same family takes
 the lead instead of leaving the pill empty. The provider names in the panel
