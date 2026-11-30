@@ -31,6 +31,17 @@ window.__ModuleLoader__.load({
       'windowReset': '{period} · {minutes} 分钟后重置',
       'loading': '加载中…',
       'currentModel': '当前模型 {model}',
+      // The Host answers with its own adapter labels; these are the names the
+      // panel shows instead, so a Chinese UI reads 智谱 rather than "Zhipu".
+      'provider.minimax-coding-plan': 'MiniMax',
+      'provider.minimax-coding-plan-global': 'MiniMax',
+      'provider.xiaomi-balance': 'MiMo',
+      'provider.deepseek-account': 'DeepSeek',
+      'provider.deepseek-balance': 'DeepSeek',
+      'provider.openrouter-balance': 'OpenRouter',
+      'provider.moonshot-balance': 'Moonshot',
+      'provider.zhipu-balance': '智谱',
+      'provider.zhipu-coding-plan': '智谱编码套餐',
     };
 
     const en = {
@@ -43,6 +54,15 @@ window.__ModuleLoader__.load({
       'windowReset': '{period} · resets in {minutes} min',
       'loading': 'Loading…',
       'currentModel': 'Current model {model}',
+      'provider.minimax-coding-plan': 'MiniMax',
+      'provider.minimax-coding-plan-global': 'MiniMax',
+      'provider.xiaomi-balance': 'MiMo',
+      'provider.deepseek-account': 'DeepSeek',
+      'provider.deepseek-balance': 'DeepSeek',
+      'provider.openrouter-balance': 'OpenRouter',
+      'provider.moonshot-balance': 'Moonshot',
+      'provider.zhipu-balance': 'Zhipu',
+      'provider.zhipu-coding-plan': 'Zhipu coding plan',
     };
 
     /** Bound dictionary, set by `apply` when the locale service is mounted. */
@@ -110,6 +130,27 @@ window.__ModuleLoader__.load({
         return `${entry.currency ?? ''}${Number.isFinite(amount) ? amount.toFixed(2) : '—'}`;
       }
       return '—';
+    }
+
+    /**
+     * The name to show for one provider row.
+     *
+     * The Host answers with the adapter's own label, which is written in
+     * English; the dictionary carries the localized name for the adapters that
+     * have one. A key the dictionary does not know falls back to the Host's
+     * label rather than showing the key itself.
+     *
+     * @param {any} entry
+     * @returns {string}
+     */
+    function providerLabel(entry) {
+      const id = String(entry?.provider ?? '');
+      if (id) {
+        const key = `provider.${id}`;
+        const text = t(key);
+        if (text && text !== key) return text;
+      }
+      return entry?.label ?? id;
     }
 
     /**
@@ -267,13 +308,21 @@ window.__ModuleLoader__.load({
       // A route may name one adapter exactly (`zhipu-coding-plan`), be a
       // prefix of it (`zhipu`), or merely share the family (`zai` → the
       // zhipu-* adapters). A bare family route cannot say which of the
-      // family's rows matters — plan or balance — so config order decides.
+      // family's rows matters — plan or balance — so config order decides,
+      // with one exception: a row that carries no number never leads, because
+      // the pill headline would then read "—" instead of the allowance.
       const idOf = (entry) => String(entry.provider ?? '').toLowerCase();
+      const usable = (entry) => entry.kind !== 'unavailable';
+      const candidates = [
+        entries.filter((entry) => idOf(entry) === key),
+        entries.filter((entry) => idOf(entry).startsWith(key)),
+        family ? entries.filter((entry) => idOf(entry).startsWith(family[0])) : [],
+        entries.filter((entry) => idOf(entry).includes(key)),
+      ];
       const hit =
-        entries.find((entry) => idOf(entry) === key) ??
-        entries.find((entry) => idOf(entry).startsWith(key)) ??
-        (family ? entries.find((entry) => idOf(entry).startsWith(family[0])) : undefined) ??
-        entries.find((entry) => idOf(entry).includes(key));
+        candidates
+          .map((group) => group.find(usable) ?? group[0])
+          .find((entry) => entry !== undefined);
       return hit ? [hit, ...entries.filter((entry) => entry !== hit)] : entries;
     }
 
@@ -530,7 +579,7 @@ window.__ModuleLoader__.load({
               ...(currentModel ? [t('currentModel', { model: currentModel.model })] : []),
               ...entries.map((entry) => {
                 const parts = [caption(entry), subLine(entry)].filter(Boolean);
-                return `${entry.label}: ${parts.join(' · ')}`;
+                return `${providerLabel(entry)}: ${parts.join(' · ')}`;
               }),
             ].join('\n'),
             'aria-expanded': open,
@@ -605,7 +654,7 @@ window.__ModuleLoader__.load({
                             },
                             'aria-hidden': true,
                           }),
-                          entry.label,
+                          providerLabel(entry),
                         ),
                         h('span', { style: valueStyle(entry) }, formatValue(entry)),
                       ),

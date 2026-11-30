@@ -8,7 +8,9 @@
           - minimax-coding-plan
           - xiaomi-balance
           - deepseek-account
-          - zhipu-balance
+          # 编码套餐在前：编码会话里它才是相关的额度；没有套餐时前端会自动
+          # 改用后面的余额行，不会让胶囊标题显示为「—」。
           - zhipu-coding-plan
+          - zhipu-balance
         # 浏览器端自动刷新间隔（秒）
         refreshSeconds: 60
