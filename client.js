@@ -573,6 +573,10 @@ window.__ModuleLoader__.load({
         left: '0',
         minWidth: '292px',
         maxWidth: '344px',
+        // Every provider can be ticked on, and nine rows of plan quotas and
+        // wallets are taller than the space above the composer. Cap the panel
+        // to the viewport and let the rows scroll under a sticky header.
+        maxHeight: 'min(64vh, 520px)',
         borderRadius: '12px',
         border: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.3))',
         background: 'var(--dsw-alias-card-fill, Canvas)',
@@ -580,15 +584,20 @@ window.__ModuleLoader__.load({
         boxShadow: '0 12px 32px rgba(0, 0, 0, 0.18)',
         fontSize: '12px',
         zIndex: 40,
-        overflow: 'hidden',
+        overflowY: 'auto',
+        overflowX: 'hidden',
       };
 
       const headerStyle = {
+        position: 'sticky',
+        top: 0,
+        zIndex: 1,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: '12px',
         padding: '10px 14px 9px',
+        background: 'var(--dsw-alias-card-fill, Canvas)',
         borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2))',
       };
 
